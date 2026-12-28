@@ -29,7 +29,7 @@ dialog::backdrop{background:#0008}
 <div class="bar"><input id="q" placeholder="Buscar patente, cliente o compañía"><select id="fa"></select><span id="st" class="m" role="status">Cargando casos…</span></div>
 <div id="main"></div>
 <dialog id="dlg"></dialog>
-<dialog id="log"><h2>Ingresar</h2><div class="g"><label>Email<input id="em" type="email" autocomplete="username"></label><label>Contraseña<input id="pw" type="password" autocomplete="current-password"></label></div><p id="le" class="w" role="alert"></p><button class="p" id="in">Entrar</button></dialog>
+<dialog id="log"><h2>Ingresar</h2><div class="g"><label>Email<input id="em" type="email" autocomplete="username"></label><label>Contraseña<input id="pw" type="password" autocomplete="current-password"></label><label id="nl" hidden>Contraseña nueva<input id="pn" type="password" autocomplete="new-password"></label><label id="rl" hidden>Repetir contraseña nueva<input id="pr" type="password" autocomplete="new-password"></label></div><p id="le" class="w" role="alert"></p><button class="p" id="in">Entrar</button> <button id="cp">Cambiar contraseña</button></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script>
@@ -194,9 +194,22 @@ async function iniciar(uid){
  db.collection('casos').onSnapshot(s=>{casos=s.docs.map(d=>({...d.data(),id:d.id}));$('#new').disabled=false;say('');render();if(open)dyn()},()=>say('No se pudieron leer los casos. Recargá la página.'));
 }
 $('#log').oncancel=e=>e.preventDefault();
+let cambiar=false;
+$('#cp').onclick=()=>{cambiar=!cambiar;$('#nl').hidden=$('#rl').hidden=!cambiar;$('#le').textContent='';
+ $('#in').textContent=cambiar?'Guardar y entrar':'Entrar';$('#cp').textContent=cambiar?'Cancelar':'Cambiar contraseña'};
 $('#in').onclick=async()=>{
- const {data,error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
- if(error)return $('#le').textContent=error.message; $('#log').close();iniciar(data.user.id);
+ const err=t=>$('#le').textContent=t,old=$('#pw').value,n=$('#pn').value;
+ if(cambiar&&n.length<8)return err('La contraseña nueva debe tener al menos 8 caracteres.');
+ if(cambiar&&n!==$('#pr').value)return err('Las contraseñas nuevas no coinciden.');
+ const {data,error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:old});
+ if(error)return err(error.message==='Invalid login credentials'?'Email o contraseña incorrectos.':error.message);
+ if(cambiar){
+  const x=await sb.auth.updateUser({password:n,current_password:old});
+  if(x.error){await sb.auth.signOut();return err('No se pudo cambiar: '+x.error.message)}
+  $('#cp').click();
+ }
+ $('#pw').value=$('#pn').value=$('#pr').value='';
+ $('#log').close();iniciar(data.user.id);
 };
 $('#out').onclick=async()=>{await sb.auth.signOut();location.reload()};
 sb.auth.getSession().then(({data})=>data.session?iniciar(data.session.user.id):$('#log').showModal());

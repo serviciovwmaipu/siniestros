@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gestor de siniestros</title>
+<meta name="claude:search" content="Tablero para seguir siniestros de un taller desde el turno hasta el cobro, con etapas, adjuntos, notas y casos finalizados.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9ecef;--card:#fff;--tx:#17212b;--mut:#596673;--line:#cbd2d9;--ac:#1c4e9d;--on:#fff;--warn:#b3401f;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#141a21;--card:#202933;--tx:#e8edf2;--mut:#9eabb8;--line:#374452;--ac:#7aa8ee;--on:#0e1620;--warn:#ff9273;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#141a21;--card:#202933;--tx:#e8edf2;--mut:#9eabb8;--line:#374452;--ac:#7aa8ee;--on:#0e1620;--warn:#ff9273;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 Barlow,sans-serif}
+header,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}
+h1,h2,h3{font-family:'Barlow Condensed',sans-serif;margin:0}h1{margin-right:auto;font-size:28px}
+button,input,select,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+button{cursor:pointer}.p,[aria-pressed=true]{background:var(--ac);color:var(--on);border-color:var(--ac)}
+#main{padding:0 16px 16px}.board{display:flex;gap:10px;overflow-x:auto;align-items:flex-start;padding-bottom:12px}
+.col{min-height:60vh;flex:0 0 210px;border-top:4px solid var(--ac);padding-top:6px}.col h3{font-size:18px;margin-bottom:8px}
+.c{display:block;width:100%;text-align:left;margin-bottom:8px}.c span{display:block}
+.pl{display:inline-block!important;font:700 19px 'Barlow Condensed',sans-serif;letter-spacing:1px;background:#fff;color:#111;border:1px solid #111;border-top:6px solid #1c4e9d;border-radius:4px;padding:0 8px}
+.m{color:var(--mut)}.w{color:var(--warn);font-weight:600}
+dialog{width:min(680px,96vw);max-height:90vh;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:16px}
+dialog::backdrop{background:#0008}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:12px 0}label{display:grid;gap:2px;color:var(--mut)}
+.over{background:var(--line)}[draggable=true]{cursor:grab}.box{background:var(--card);border-radius:8px;padding:10px;margin:8px 0;overflow-wrap:anywhere}a{color:var(--ac)}textarea{width:100%}
+</style></head><body>
+<header><h1>Gestor de siniestros</h1>
+<button id="t1" aria-pressed="true">Tablero</button><button id="t2" aria-pressed="false">Finalizados</button>
+<button id="out">Salir</button><button id="adm" hidden>Administrar listas</button><button class="p" id="new" disabled>Nuevo turno</button></header>
+<div class="bar"><input id="q" placeholder="Buscar patente, cliente o compañía"><select id="fa"></select><span id="st" class="m" role="status">Cargando casos…</span></div>
+<div id="main"></div>
+<dialog id="dlg"></dialog>
+<dialog id="log"><h2>Ingresar</h2><div class="g"><label>Email<input id="em" type="email" autocomplete="username"></label><label>Contraseña<input id="pw" type="password" autocomplete="current-password"></label></div><p id="le" class="w" role="alert"></p><button class="p" id="in">Entrar</button></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const E={turno:'Turno inicial',recepcion:'Recepción y denuncia',presupuesto:'Presupuesto',autorizacion:'Autorización',repuestos:'Repuestos',turnorep:'Turno de reparación',chapa:'Chapa y pintura',mecanica:'Taller (mecánica)',control:'Control y entrega',facturacion:'Facturación',cobro:'Cobro y cierre'};
+const K=Object.keys(E);
+const F=[['patente','Patente'],['cliente','Cliente'],['tel','Teléfono'],['vehiculo','Modelo'],['cia','Seguro'],['nro','N° de siniestro'],['asesor','Asesor'],['turno','Turno inicial','datetime-local'],['entrega','Entrega prevista','date'],['franq','Franquicia $','number'],['monto','Monto a facturar $','number']];
+let db,assets,casos=[],fin=false,open=null,listas=null;
+const L3={asesor:['asesores','Asesores'],vehiculo:['modelos','Modelos'],cia:['seguros','Seguros']};
+const hoy=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const dm=d=>d?d.split('-').reverse().join('/'):'';
+function campo(k,l,t,v,attr){
+ if(!L3[k])return `<label>${l}<input ${attr} type="${t||'text'}" value="${h(v)}"></label>`;
+ const o=[...(listas?.[L3[k][0]]||[])];if(v&&!o.includes(v))o.push(v);
+ return `<label>${l}<select ${attr}><option value="">Elegir…</option>${o.map(x=>`<option ${x===v?'selected':''}>${h(x)}</option>`).join('')}</select></label>`;
+}
+const $=s=>document.querySelector(s);
+const h=(s)=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const dias=c=>Math.floor((Date.now()-c.desde)/864e5);
+const fecha=t=>new Date(t).toLocaleDateString('es-AR');
+const say=t=>{$('#st').textContent=t;const d=$('#msg');if(d)d.textContent=t};
+async function save(id,data){try{await db.doc('casos/'+id).update(data);say('Guardado')}catch(e){say('No se pudo guardar. Revisá la conexión o tus permisos.')}}
+function render(){
+ const q=$('#q').value.toLowerCase(),a=$('#fa').value;
+ const names=[...new Set(casos.map(c=>c.asesor).filter(Boolean))];
+ $('#fa').innerHTML='<option value="">Todos los asesores</option>'+names.map(n=>`<option ${n===a?'selected':''}>${h(n)}</option>`).join('');
+ const L=casos.filter(c=>!!c.cerrado===fin&&(!a||c.asesor===a)&&[c.patente,c.cliente,c.cia,c.nro].join(' ').toLowerCase().includes(q));
+ const card=c=>`<button class="c" draggable="${!fin}" data-id="${h(c.id)}"><span class="pl">${h(c.patente)}</span><span>${h(c.cliente)}</span><span class="m">${h(c.cia)} ${h(c.vehiculo)}</span>${fin?`<span class="m">${h(c.cerrado)} el ${fecha(c.cerradoEn)}</span>`:`<span class="${dias(c)>=5?'w':'m'}">${c.ausente?'Ausente, reprogramar. ':''}${dm(c.fechas?.[c.etapa])} (${dias(c)} días)</span>`}</button>`;
+ $('#main').innerHTML=fin?`<div class="g">${L.map(c=>'<div>'+card(c)+'</div>').join('')||'<p>No hay casos finalizados.</p>'}</div>`
+ :`<div class="board">${K.map(k=>{const x=L.filter(c=>c.etapa===k);return `<section class="col" data-e="${k}"><h3>${E[k]} (${x.length})</h3>${x.map(card).join('')}</section>`}).join('')}</div>`;
+}
+function next(c){
+ const p=[c.chapa&&!c.chapaOK&&'chapa',c.taller&&!c.tallerOK&&'mecanica'].filter(Boolean);
+ if(c.primero==='mecanica')p.reverse();
+ if(['turnorep','chapa','mecanica'].includes(c.etapa))return p.filter(k=>k!==c.etapa)[0]||'control';
+ return K[K.indexOf(c.etapa)+1];
+}
+function show(id){
+ open=id;const c=casos.find(x=>x.id===id);
+ $('#dlg').innerHTML=`<div class="bar" style="padding:0"><h2 style="margin-right:auto">${h(c.patente)} ${h(c.cliente)}</h2><button data-a="x">Cerrar</button></div>
+ <div id="top"></div><p id="msg" class="m" role="status"></p>
+ <div class="g">${F.map(([k,l,t])=>campo(k,l,t,c[k],`data-f="${k}"`)).join('')}
+ <label>Si lleva ambas, empieza por<select data-f="primero"><option value="chapa">Chapa y pintura</option><option value="mecanica" ${c.primero==='mecanica'?'selected':''}>Taller</option></select></label></div>
+ <p><label style="display:inline"><input type="checkbox" data-f="chapa" ${c.chapa?'checked':''}> Lleva chapa y pintura</label> <label style="display:inline"><input type="checkbox" data-f="taller" ${c.taller?'checked':''}> Lleva taller</label></p>
+ <h3>Fechas por etapa</h3><div class="g">${K.map(k=>`<label>${E[k]}<input type="date" data-d="${k}" value="${h(c.fechas?.[k])}"></label>`).join('')}</div>
+ <div id="dyn"></div><h3>Agregar nota</h3><textarea id="nota" rows="2"></textarea><button data-a="nota">Guardar nota</button>`;
+ dyn();$('#dlg').showModal();
+}
+function dyn(){
+ const c=casos.find(x=>x.id===open);if(!c||!$('#top'))return;
+ $('#top').innerHTML=c.cerrado?`<p><b>${h(c.cerrado)}</b> el ${fecha(c.cerradoEn)}</p><button data-a="reabrir">Reabrir caso</button>`:
+ `<p>Etapa actual: <b>${E[c.etapa]}</b></p><div class="bar" style="padding:0"><button class="p" data-a="next">${c.etapa==='cobro'?'Registrar cobro y finalizar':'Completar etapa'}</button>
+ <select id="mv" aria-label="Mover a otra etapa"><option value="">Mover a otra etapa…</option>${K.map(k=>`<option value="${k}">${E[k]}</option>`).join('')}</select>
+ ${c.etapa==='turno'?'<button data-a="aus">Cliente ausente</button>':''}<button data-a="cancel">Cancelar caso</button></div>`;
+ document.querySelectorAll('[data-d]').forEach(i=>{if(i!==document.activeElement)i.value=c.fechas?.[i.dataset.d]||''});
+ $('#dyn').innerHTML=`<div class="box"><h3>Archivos del caso</h3>${(c.adj||[]).map(x=>`<div><button data-file="${h(x.id)}">${h(x.n)}</button></div>`).join('')||'<p class="m">Todavía no hay archivos.</p>'}${assets?'<label>Adjuntar foto o PDF<input type="file" multiple data-up accept="image/*,application/pdf,.csv,.txt"></label>':''}</div>
+ ${(c.notas||[]).length?`<div class="box"><h3>Notas</h3>${c.notas.map(x=>`<div><span class="m">${fecha(x.t)}, ${E[x.e]}:</span> ${h(x.x)}</div>`).join('')}</div>`:''}`;
+}
+function go(c,e){
+ if(!c||c.cerrado||c.etapa===e)return;
+ const i=K.indexOf,n=k=>K.indexOf(k),u={etapa:e,desde:Date.now(),ausente:false};
+ if(c.etapa==='chapa'&&n(e)>n('chapa'))u.chapaOK=true;
+ if(c.etapa==='mecanica'&&(n(e)>n('mecanica')||(e==='chapa'&&c.primero==='mecanica')))u.tallerOK=true;
+ if(e==='chapa'){u.chapa=true;u.chapaOK=false}
+ if(e==='mecanica'){u.taller=true;u.tallerOK=false}
+ const d={...c,...u};
+ if(n(e)>n('mecanica')&&((d.chapa&&!d.chapaOK)||(d.taller&&!d.tallerOK)))return say('Falta terminar una reparación antes de avanzar.');
+ u.fechas={...c.fechas,[e]:c.fechas?.[e]||hoy()};
+ save(c.id,u);
+}
+$('#dlg').addEventListener('click',async ev=>{
+ const a=ev.target.dataset.a;if(!a)return;const c=casos.find(x=>x.id===open);
+ if(a==='x')return $('#dlg').close();
+ if(a==='aus')save(c.id,{ausente:true});
+ if(a==='reabrir')save(c.id,{cerrado:'',desde:Date.now()});
+ if(a==='cancel'){if(ev.target.dataset.ok)save(c.id,{cerrado:'Cancelado',cerradoEn:Date.now()});else{ev.target.dataset.ok=1;ev.target.textContent='Confirmar cancelación'}}
+ if(a==='nota'){const x=$('#nota').value.trim();if(x){await save(c.id,{notas:[...(c.notas||[]),{x,e:c.etapa,t:Date.now()}]});$('#nota').value=''}}
+ if(a==='next'){
+  if(c.etapa==='presupuesto'&&!c.chapa&&!c.taller)return say('Marcá si lleva chapa, taller o ambas.');
+  if(c.etapa==='cobro')return save(c.id,{cerrado:'Cobrado',cerradoEn:Date.now()});
+  go(c,next(c));
+ }
+});
+$('#dlg').addEventListener('change',async ev=>{
+ const t=ev.target,c=casos.find(x=>x.id===open);
+ if(t.dataset.d)return save(c.id,{fechas:{...c.fechas,[t.dataset.d]:t.value}});
+ if(t.dataset.f){const k=t.dataset.f,d={[k]:t.type==='checkbox'?t.checked:t.value};if(k==='chapa')d.chapaOK=false;if(k==='taller')d.tallerOK=false;return save(c.id,d)}
+ if(t.id==='mv'&&t.value)return go(c,t.value);
+ if(t.hasAttribute('data-up')){
+  const nuevos=[];say('Subiendo…');
+  for(const f of t.files){try{const r=await assets.upload(f);nuevos.push({id:r.id,n:f.name})}catch(x){say('No se pudo subir '+f.name+': '+x.message)}}
+  const now=casos.find(x=>x.id===c.id);if(nuevos.length)save(c.id,{adj:[...(now.adj||[]),...nuevos]});
+ }
+});
+$('#dlg').addEventListener('close',()=>open=null);
+$('#main').onclick=e=>{const b=e.target.closest('[data-id]');if(b)show(b.dataset.id)};
+$('#q').oninput=$('#fa').onchange=render;
+for(const [id,v] of [['#t1',false],['#t2',true]])$(id).onclick=()=>{fin=v;$('#t1').setAttribute('aria-pressed',!v);$('#t2').setAttribute('aria-pressed',v);render()};
+$('#new').onclick=()=>{
+ $('#dlg').innerHTML=`<h2>Nuevo turno</h2><div class="g">${F.slice(0,8).map(([k,l,t])=>campo(k,l,t,'',`id="n_${k}"`)).join('')}</div><p id="msg" class="w"></p><button class="p" id="ok">Agendar turno</button> <button data-a="x">Cancelar</button>`;
+ $('#dlg').showModal();
+ $('#ok').onclick=async()=>{
+  const d={etapa:'turno',desde:Date.now(),cerrado:'',primero:'chapa'};F.slice(0,8).forEach(([k])=>d[k]=$('#n_'+k).value.trim());
+  if(!d.patente||!d.cliente)return say('Completá patente y cliente.');
+  d.patente=d.patente.toUpperCase();d.fechas={turno:d.turno.slice(0,10)||hoy()};$('#ok').disabled=true;
+  try{await db.collection('casos').add(d);$('#dlg').close();say('Turno agendado')}catch(e){$('#ok').disabled=false;say('No se pudo guardar. Revisá tus permisos.')}
+ };
+};
+$('#main').addEventListener('dragstart',e=>{const b=e.target.closest('[data-id]');if(b)e.dataTransfer.setData('text/plain',b.dataset.id)});
+for(const ev of ['dragover','dragleave','drop'])$('#main').addEventListener(ev,e=>{
+ const col=e.target.closest('[data-e]');if(!col)return;e.preventDefault();
+ col.classList.toggle('over',ev==='dragover');
+ if(ev==='drop')go(casos.find(x=>x.id===e.dataTransfer.getData('text/plain')),col.dataset.e);
+});
+function panel(){
+ $('#dlg').innerHTML=`<div class="bar" style="padding:0"><h2 style="margin-right:auto">Administrar listas</h2><button data-c>Cerrar</button></div><p id="msg" class="w" role="status"></p>
+ ${Object.values(L3).map(([k,t])=>`<div class="box"><h3>${t}</h3>${(listas[k]||[]).map((x,i)=>`<div class="bar" style="padding:2px 0"><span style="margin-right:auto">${h(x)}</span><button data-del="${k}" data-i="${i}">Quitar</button></div>`).join('')}<div class="bar" style="padding:0"><input id="a_${k}" aria-label="Nuevo en ${t}"><button data-add="${k}">Agregar</button></div></div>`).join('')}`;
+}
+$('#adm').onclick=()=>{if(!listas)return say('Las listas todavía no cargaron.');open=null;panel();$('#dlg').showModal()};
+$('#dlg').addEventListener('click',async e=>{
+ const {add,del,i,c}=e.target.dataset;if(c!==undefined)return $('#dlg').close();if(!add&&!del)return;
+ const k=add||del,l=[...(listas[k]||[])];
+ if(add){const v=$('#a_'+k).value.trim();if(!v||l.includes(v))return;l.push(v);l.sort((a,b)=>a.localeCompare(b,'es'))}else l.splice(+i,1);
+ const nuevo={...listas,[k]:l};
+ try{await db.doc('config/listas').set(nuevo);listas=nuevo;panel()}catch(x){say('No se pudo guardar. Solo un administrador puede cambiar las listas.')}
+});
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const ok=({data,error})=>{if(error)throw error;return data};
+const subs={};
+async function leer(t){let all=[],p;do{p=ok(await sb.from(t).select().order('id').range(all.length,all.length+999));all.push(...p)}while(p.length===1000);return all}
+async function refrescar(t){
+ const s=subs[t];if(!s)return;
+ try{const rows=await leer(t),x=rows.find(r=>r.id==='listas');
+ s[0](t==='casos'?{docs:rows.map(r=>({id:r.id,data:()=>r.data}))}:{exists:!!x,data:()=>x.data})}catch(e){s[1](e)}
+}
+function escuchar(t,cb,err){subs[t]=[cb,err];sb.channel(t).on('postgres_changes',{event:'*',schema:'public',table:t},()=>refrescar(t)).subscribe();refrescar(t)}
+const base={
+ doc:path=>{const [t,id]=path.split('/');return{
+  update:async d=>{ok(await sb.rpc('actualizar_caso',{cid:id,cambios:d}));await refrescar(t)},
+  set:async d=>{ok(await sb.from(t).upsert({id,data:d}));await refrescar(t)},
+  onSnapshot:(cb,err)=>escuchar(t,cb,err)}},
+ collection:t=>({add:async d=>{ok(await sb.from(t).insert({data:d}));await refrescar(t)},onSnapshot:(cb,err)=>escuchar(t,cb,err)})
+};
+async function achicar(f){
+ if(!/^image\/(jpeg|png|webp)$/.test(f.type))return f;
+ const b=await createImageBitmap(f),k=Math.min(1,1600/Math.max(b.width,b.height)),cv=document.createElement('canvas');
+ cv.width=b.width*k;cv.height=b.height*k;const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(b,0,0,cv.width,cv.height);
+ return new Promise(r=>cv.toBlob(r,'image/jpeg',.8));
+}
+const archivos={upload:async f=>{
+ const x=await achicar(f),ext=x===f?f.name.split('.').pop().replace(/\W/g,''):'jpg',id=crypto.randomUUID()+'.'+ext;
+ ok(await sb.storage.from('adjuntos').upload(id,x,{contentType:x.type}));return{id};
+}};
+$('#dlg').addEventListener('click',async e=>{
+ const p=e.target.dataset.file;if(!p)return;const w=window.open('');
+ try{w.location=ok(await sb.storage.from('adjuntos').createSignedUrl(p,300)).signedUrl}catch(x){w?.close();say('No se pudo abrir el archivo.')}
+});
+async function iniciar(uid){
+ const {data}=await sb.from('perfiles').select('rol').eq('id',uid).maybeSingle();
+ if(!data){$('#log').showModal();$('#le').textContent='Tu usuario no tiene permiso o no hay conexión.';return sb.auth.signOut()}
+ db=base;assets=archivos;$('#adm').hidden=data.rol!=='admin';
+ db.doc('config/listas').onSnapshot(s=>{listas=s.exists?s.data():{}},()=>say('No se pudieron leer las listas.'));
+ db.collection('casos').onSnapshot(s=>{casos=s.docs.map(d=>({...d.data(),id:d.id}));$('#new').disabled=false;say('');render();if(open)dyn()},()=>say('No se pudieron leer los casos. Recargá la página.'));
+}
+$('#log').oncancel=e=>e.preventDefault();
+$('#in').onclick=async()=>{
+ const {data,error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
+ if(error)return $('#le').textContent='No se pudo ingresar. Revisá email y contraseña.';
+ $('#log').close();iniciar(data.user.id);
+};
+$('#out').onclick=async()=>{await sb.auth.signOut();location.reload()};
+sb.auth.getSession().then(({data})=>data.session?iniciar(data.session.user.id):$('#log').showModal());
+</script></body></html>

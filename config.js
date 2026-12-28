@@ -1,2 +1,2 @@
 const SUPABASE_URL = 'https://evmkbfdxvownrilfndte.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_Skkf_Y0NKRK-TNYkF8fZUw_11lznFst';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV2bWtiZmR4dm93bnJpbGZuZHRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg0Njc5OTYsImV4cCI6MjExNDA0Mzk5Nn0.AGtwWrF6OpqHVJa04xi8lM1fIigApoueoEKbwZHr3Tg';

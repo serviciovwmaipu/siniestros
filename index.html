@@ -196,8 +196,7 @@ async function iniciar(uid){
 $('#log').oncancel=e=>e.preventDefault();
 $('#in').onclick=async()=>{
  const {data,error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
- if(error)return $('#le').textContent='No se pudo ingresar. Revisá email y contraseña.';
- $('#log').close();iniciar(data.user.id);
+ if(error)return $('#le').textContent=error.message; $('#log').close();iniciar(data.user.id);
 };
 $('#out').onclick=async()=>{await sb.auth.signOut();location.reload()};
 sb.auth.getSession().then(({data})=>data.session?iniciar(data.session.user.id):$('#log').showModal());
